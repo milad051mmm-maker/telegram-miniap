@@ -4,19 +4,24 @@
 <meta charset="utf-8"/>
 <title>Mini Pool — 9 Balls</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
+<!-- matter.js physics -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<!-- optional Telegram webapp (works if opened inside Telegram) -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  html,body{height:100%;margin:0;background:#111;color:#fff;font-family:Arial,Helvetica,sans-serif;}
-  #container{max-width:420px;margin:6px auto;padding:8px;text-align:center;}
-  h1{font-size:20px;margin:6px 0;}
-  #table{width:360px;height:520px;margin:10px auto;border-radius:12px;background:#0a5c2c;border:6px solid #084b20;position:relative;box-shadow:0 6px 20px rgba(0,0,0,0.6);}
-  canvas{display:block;margin:0 auto;touch-action:none}
-  #ui{margin-top:12px;}
+  html,body{height:100%;margin:0;background:#0f0f0f;color:#fff;font-family:Arial,Helvetica,sans-serif}
+  #container{max-width:420px;margin:6px auto;padding:8px;text-align:center}
+  h1{font-size:20px;margin:6px 0}
+  #table{width:360px;height:520px;margin:10px auto;border-radius:12px;background:#0a5c2c;border:6px solid #084b20;position:relative;box-shadow:0 6px 20px rgba(0,0,0,0.6)}
+  canvas{display:block;margin:0 auto;touch-action:none;border-radius:8px}
+  #ui{margin-top:12px}
   #turn{margin:6px 0;font-weight:bold}
   #powerBar{width:260px;height:12px;background:#333;border-radius:8px;margin:10px auto;position:relative;overflow:hidden}
-  #powerFill{width:0;height:100%;background:#ffcc00;border-radius:8px}
+  #powerFill{width:0;height:100%;background:#ffcc00;border-radius:8px;transition:width 0.05s}
   button{background:#ffcc00;border:none;padding:12px 26px;border-radius:10px;font-size:18px;cursor:pointer}
   #msg{margin-top:8px;color:#ddd;font-size:14px}
+  /* simple pocket style for pockets indicator (not actual physics) */
+  .pocketDot{width:14px;height:14px;border-radius:50%;background:rgba(0,0,0,0.4);position:absolute;pointer-events:none}
 </style>
 </head>
 <body>
@@ -27,218 +32,276 @@
   <div id="ui">
     <div id="powerBar"><div id="powerFill"></div></div>
     <button id="hitBtn">Hit Ball</button>
-    <div id="msg">Drag on table to aim, hold Hit to increase power then release.</div>
+    <div id="msg">Drag on table to aim, hold Hit to increase power, then release.</div>
   </div>
 </div>
 
 <script>
-/*  Mini Pool — 9 Balls (Matter.js)
-    - cue ball, 9 object balls
-    - pockets remove balls
-    - simple turn swap
-    - aim by touching/dragging, power bar controls force
+/* Mini Pool — simple 9-ball demo using Matter.js
+   - cue ball + 8 object balls (total 9)
+   - pockets remove balls when overlapping
+   - simple turn swap after each hit
+   - aim with drag/touch, Hit button applies impulse based on power
 */
 
-// matter aliases
-const { Engine, Render, Runner, World, Bodies, Body, Events, Mouse, MouseConstraint, Composite, Vector } = Matter;
+// Matter aliases
+const { Engine, Render, Runner, World, Bodies, Body, Events, Composite, Vector } = Matter;
 
+// canvas and engine
 const canvas = document.getElementById('world');
 const engine = Engine.create();
-const world = engine.world;
 engine.gravity.y = 0;
+const world = engine.world;
 
+// render (we only use canvas draws with Matter Render)
 const render = Render.create({
   canvas: canvas,
   engine: engine,
-  options: { width: canvas.width, height: canvas.height, wireframes: false, background: 'transparent' }
+  options: {
+    width: canvas.width,
+    height: canvas.height,
+    wireframes: false,
+    background: 'transparent'
+  }
 });
-
 Render.run(render);
 const runner = Runner.create();
 Runner.run(runner, engine);
 
-// table bounds (inset so balls don't get stuck)
+// table bounds (thin invisible walls)
 const W = canvas.width, H = canvas.height;
-const pad = 12;
-const wallThickness = 20;
-// pockets positions (6)
-const pockets = [
-  {x: pad+16, y: pad+16}, {x: W/2, y: pad+12}, {x: W-pad-16, y: pad+16},
-  {x: pad+16, y: H-pad-16}, {x: W/2, y: H-pad-12}, {x: W-pad-16, y: H-pad-16}
-];
-
-// static walls (invisible thick walls)
+const pad = 12, wallThickness = 20;
 const walls = [
-  Bodies.rectangle(W/2, -wallThickness/2, W+60, wallThickness, {isStatic:true, render:{visible:false}}),
-  Bodies.rectangle(W/2, H+wallThickness/2, W+60, wallThickness, {isStatic:true, render:{visible:false}}),
-  Bodies.rectangle(-wallThickness/2, H/2, wallThickness, H+60, {isStatic:true, render:{visible:false}}),
-  Bodies.rectangle(W+wallThickness/2, H/2, wallThickness, H+60, {isStatic:true, render:{visible:false}})
+  Bodies.rectangle(W/2, -wallThickness/2, W, wallThickness, { isStatic:true, render:{visible:false} }),
+  Bodies.rectangle(W/2, H+wallThickness/2, W, wallThickness, { isStatic:true, render:{visible:false} }),
+  Bodies.rectangle(-wallThickness/2, H/2, wallThickness, H, { isStatic:true, render:{visible:false} }),
+  Bodies.rectangle(W+wallThickness/2, H/2, wallThickness, H, { isStatic:true, render:{visible:false} }),
 ];
 World.add(world, walls);
 
-// visual pockets (sensors)
-const pocketRadius = 20;
-const pocketBodies = pockets.map(p=>{
-  const b = Bodies.circle(p.x, p.y, pocketRadius, {isSensor:true,isStatic:true,render:{fillStyle:'#000'}});
-  return b;
-});
-World.add(world, pocketBodies);
+// pockets positions (corners and mid-sides)
+const pocketRadius = 22;
+const pockets = [
+  {x: pad+10, y: pad+10},
+  {x: W/2, y: pad+6},
+  {x: W - pad -10, y: pad+10},
+  {x: pad+10, y: H - pad -10},
+  {x: W/2, y: H - pad -6},
+  {x: W - pad -10, y: H - pad -10}
+];
 
-// create balls
-const balls = [];
-const ballRadius = 16;
-const colors = ['#FFD400','#000000','#FFC0CB','#8B0000','#FF8C00','#00A000','#800080','#0000FF','#ff0000']; // 9 balls colors
-// position rack bottom-right-ish
-const rackX = W/2 + 40, rackY = H - 90;
-let idx=0;
-for(let row=0; row<3; row++){
-  for(let col=0; col<=row; col++){
-    if(idx>=9) break;
-    const x = rackX + (col - row/2) * (ballRadius*2 + 0);
-    const y = rackY - row * (ballRadius*1.9);
-    const ball = Bodies.circle(x, y, ballRadius, {
-      restitution: 0.98,
-      frictionAir: 0.02,
-      density: 0.002,
-      label: 'ball',
-      render:{fillStyle: colors[idx], strokeStyle:'#333', lineWidth:1}
-    });
-    ball._id = idx+1;
-    balls.push(ball);
-    idx++;
-  }
-}
-// cue ball
-const cue = Bodies.circle(W/2 - 80, H - 70, ballRadius, {
-  restitution:0.98, frictionAir:0.01, density:0.003, label:'cue', render:{fillStyle:'#ffffff', strokeStyle:'#ddd', lineWidth:1}
-});
-World.add(world, balls);
-World.add(world, cue);
-
-// draw table pockets visuals on top of Matter render (canvas overlay)
-(function drawOverlay(){
-  const ctx = canvas.getContext('2d');
-  (function loop(){
-    ctx.clearRect(0,0,W,H);
-    // border highlight
-    ctx.strokeStyle = '#083'; ctx.lineWidth=6; ctx.strokeRect(6,6,W-12,H-12);
-    // pockets
-    pocketBodies.forEach(p=>{
-      ctx.beginPath(); ctx.fillStyle='#000'; ctx.arc(p.position.x,p.position.y,pocketRadius,0,Math.PI*2); ctx.fill();
-      ctx.strokeStyle='#333'; ctx.lineWidth=2; ctx.stroke();
-    });
-    // draw cue aim line if aiming
-    if(aiming.show){
-      ctx.beginPath(); ctx.moveTo(aiming.cx, aiming.cy); ctx.lineTo(aiming.mx, aiming.my);
-      ctx.strokeStyle='rgba(255,255,255,0.8)'; ctx.lineWidth=2; ctx.setLineDash([6,6]); ctx.stroke(); ctx.setLineDash([]);
-    }
-    requestAnimationFrame(loop);
-  })();
-})();
-
-// pockets removal: when ball collides with pocket sensor -> remove body
-Events.on(engine, 'collisionStart', function(ev){
-  ev.pairs.forEach(p=>{
-    const a = p.bodyA, b = p.bodyB;
-    [a,b].forEach((bb,i)=>{
-      if(bb.label === 'ball' || bb.label==='cue'){
-        const other = (i===0)?b:a;
-        if(other.isSensor){
-          // remove ball (simulate pocket)
-          World.remove(world, bb);
-          // if cue ball pocketed -> respawn cue at start
-          if(bb.label==='cue'){
-            setTimeout(()=>{ Body.setPosition(cue, {x: W/2 - 80, y: H - 70}); Body.setVelocity(cue,{x:0,y:0}); World.add(world,cue); }, 700);
-          }
-        }
+// cue and balls
+const ballRadius = 17;
+const cueStart = { x: W/2, y: H - 80 };
+let balls = []; // bodies
+// create cue ball (white) and 8 coloured object balls
+const colors = ['#ffffff','#ffcc00','#000000','#ff99c8','#8a1f1f','#ff6a00','#2aa41c','#7b2f9b','#1e6af0'];
+// We'll treat index 0 as cue ball (white)
+function createBalls() {
+  balls = [];
+  // cue ball
+  const cue = Bodies.circle(cueStart.x, cueStart.y, ballRadius, {
+    restitution:0.92, friction:0.02, frictionAir:0.01, label:'ball', render:{fillStyle:colors[0], strokeStyle:'#eee'}
+  });
+  balls.push(cue);
+  // arrange 8 balls in triangle near top-right-ish
+  const startX = W/2, startY = 120;
+  const spacing = ballRadius*2 - 2;
+  let idx = 1;
+  for (let row=0; row<3; row++){
+    for (let col=0; col<=row; col++){
+      const x = startX + (col - row/2) * spacing;
+      const y = startY + row * (spacing * 0.87);
+      if(idx <= 8){
+        const b = Bodies.circle(x, y, ballRadius, {
+          restitution:0.92, friction:0.02, frictionAir:0.01, label:'ball', render:{fillStyle:colors[idx], strokeStyle:'#333'}
+        });
+        balls.push(b);
+        idx++;
       }
-    });
+    }
+  }
+  World.add(world, balls);
+}
+createBalls();
+
+// helper: remove ball (simulate pocket)
+function pocketBall(body){
+  World.remove(world, body);
+  // mark removed by label change
+  body.isRemoved = true;
+}
+
+// check pockets each tick
+Events.on(engine, 'beforeUpdate', function(){
+  if(!balls) return;
+  balls.forEach(b => {
+    if(!b || b.isRemoved) return;
+    for(const p of pockets){
+      const d = Vector.magnitude(Vector.sub(b.position, p));
+      if(d < pocketRadius){
+        pocketBall(b);
+        // small effect
+        break;
+      }
+    }
   });
 });
 
-// simple turn system
+// simple rule: swap turn after each hit
 let currentPlayer = 1;
 function swapTurn(){
-  currentPlayer = (currentPlayer===1)?2:1;
+  currentPlayer = currentPlayer === 1 ? 2 : 1;
   document.getElementById('turn').innerText = `Player ${currentPlayer}'s Turn`;
 }
 
-// aiming & power
-const hitBtn = document.getElementById('hitBtn');
-const powerFill = document.getElementById('powerFill');
+// aiming and power
+let aiming = {on:false, start:null, end:null, angle:0};
 let power = 0;
-let charging = false;
-let aiming = {show:false,cx:0,cy:0,mx:0,my:0};
+const maxPower = 1.8; // multiplier for impulse
+
+const powerFill = document.getElementById('powerFill');
+const hitBtn = document.getElementById('hitBtn');
+let holding = false;
+let lastHitTime = 0;
 
 canvas.addEventListener('pointerdown', function(e){
-  // start aiming
   const rect = canvas.getBoundingClientRect();
-  aiming.show = true;
-  aiming.cx = cue.position.x;
-  aiming.cy = cue.position.y;
-  aiming.mx = e.clientX - rect.left;
-  aiming.my = e.clientY - rect.top;
+  aiming.on = true;
+  aiming.start = {x: e.clientX - rect.left, y: e.clientY - rect.top};
 });
 canvas.addEventListener('pointermove', function(e){
-  if(!aiming.show) return;
+  if(!aiming.on) return;
   const rect = canvas.getBoundingClientRect();
-  aiming.mx = e.clientX - rect.left;
-  aiming.my = e.clientY - rect.top;
+  aiming.end = {x: e.clientX - rect.left, y: e.clientY - rect.top};
+  const v = Vector.sub(aiming.end, aiming.start);
+  aiming.angle = Math.atan2(v.y, v.x);
 });
 canvas.addEventListener('pointerup', function(e){
-  aiming.show = false;
+  aiming.on = false;
+  aiming.start = aiming.end = null;
 });
 
-// Hit button behavior: press & hold to charge, release to shoot
+// UI power: when user holds Hit button, increase power
 hitBtn.addEventListener('pointerdown', function(){
-  charging = true; power = 0;
-  chargingLoop();
+  holding = true;
+  power = 0;
 });
 hitBtn.addEventListener('pointerup', function(){
-  if(charging){
-    charging = false;
-    shootCue(power);
-    power = 0; powerFill.style.width='0%';
-    swapTurn();
+  if(!holding) return;
+  holding = false;
+  doHit();
+  power = 0;
+  powerFill.style.width = '0%';
+});
+hitBtn.addEventListener('pointerleave', function(){ if(holding){ holding=false; power=0; powerFill.style.width='0%'; }});
+
+// increase power loop
+setInterval(()=> {
+  if(holding){
+    power += 0.03;
+    if(power > maxPower) power = maxPower;
+    const pct = Math.round((power/maxPower)*100);
+    powerFill.style.width = pct + '%';
+  }
+}, 30);
+
+// hit logic: apply impulse to cue ball in opposite direction of drag
+function doHit(){
+  const cue = balls.find(b => b && b.label==='ball' && b.render && b.render.fillStyle === '#ffffff' || (b && b.circleRadius && b.isSensor===false && b.position && (b.position.x===cueStart.x && b.position.y>=cueStart.y-40)));
+  // safer: assume balls[0] is cue
+  const cueBall = balls[0];
+  if(!cueBall || cueBall.isRemoved) {
+    showMsg('Cue ball missing! Resetting...');
+    resetTable();
+    return;
+  }
+  // compute aim using last pointer drag if exists, otherwise toward top
+  let aimAngle = aiming.angle || -Math.PI/2;
+  // we want impulse from cue ball toward aimAngle
+  const strength = 0.02 * (1 + power); // base impulse multiplied
+  const impulse = { x: Math.cos(aimAngle) * strength, y: Math.sin(aimAngle) * strength };
+  Body.applyForce(cueBall, cueBall.position, impulse);
+  lastHitTime = Date.now();
+  swapTurn();
+  showMsg(`Player ${currentPlayer===1?2:1} played!`);
+}
+
+// small on-screen message
+function showMsg(txt){
+  const el = document.getElementById('msg');
+  el.innerText = txt;
+  setTimeout(()=> { el.innerText = 'Drag on table to aim, hold Hit to increase power, then release.'; }, 1800);
+}
+
+// simple reset (puts balls back)
+function resetTable(){
+  // remove existing balls bodies
+  balls.forEach(b => { try{ World.remove(world, b); }catch(e){} });
+  createBalls();
+  currentPlayer = 1;
+  document.getElementById('turn').innerText = `Player ${currentPlayer}'s Turn`;
+}
+
+// draw aiming overlay
+Events.on(render, 'afterRender', function(){
+  const ctx = render.context;
+  // draw pockets
+  pockets.forEach(p => {
+    ctx.beginPath();
+    ctx.fillStyle = '#000000aa';
+    ctx.arc(p.x, p.y, pocketRadius, 0, Math.PI*2);
+    ctx.fill();
+  });
+  // draw aim line if aiming
+  if(aiming.start && aiming.end){
+    ctx.beginPath();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6,4]);
+    ctx.moveTo(aiming.start.x, aiming.start.y);
+    ctx.lineTo(aiming.end.x, aiming.end.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // draw arrow head
+    const v = Vector.sub(aiming.end, aiming.start);
+    const ang = Math.atan2(v.y, v.x);
+    ctx.save();
+    ctx.translate(aiming.end.x, aiming.end.y);
+    ctx.rotate(ang);
+    ctx.fillStyle = '#ffcc00';
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(-10,-6); ctx.lineTo(-10,6); ctx.closePath(); ctx.fill();
+    ctx.restore();
   }
 });
-function chargingLoop(){
-  if(!charging) return;
-  power = Math.min(1, power + 0.02);
-  powerFill.style.width = (power*100)+'%';
-  setTimeout(chargingLoop, 30);
-}
 
-// apply force to cue ball towards aim direction
-function shootCue(p){
-  // direction from cue to mouse pos (last aiming mx,my if any) else center
-  const mx = aiming.mx || (W/2);
-  const my = aiming.my || (H/2);
-  const dir = Vector.sub({x:mx,y:my}, cue.position);
-  const norm = Vector.normalise(dir);
-  const forceMag = 0.02 + p*0.06; // tune
-  Body.applyForce(cue, cue.position, {x: norm.x * forceMag, y: norm.y * forceMag});
-  // small camera/vibration feedback (not implemented)
-  // message
-  setTimeout(()=>{ window.Telegram && Telegram.WebApp ? Telegram.WebApp.showAlert(`Player ${currentPlayer} played!`) : null; }, 100);
-}
-
-// basic friction: increase airFriction for slower stop
+// simple game over: if only cue ball remains -> reset
 Events.on(engine, 'afterUpdate', function(){
-  // clamp velocities low to stop
-  Composite.allBodies(world).forEach(b=>{
-    if(b.label === 'ball' || b.label==='cue'){
-      const v = b.velocity;
-      if(Math.abs(v.x)<0.01 && Math.abs(v.y)<0.01){
-        Body.setVelocity(b, {x:0,y:0});
-      }
-    }
-  });
+  const activeBalls = balls.filter(b => b && !b.isRemoved);
+  // ensure cueBall still present
+  if(activeBalls.length === 1){
+    // only cue left or only objects left — reset after short delay
+    setTimeout(()=> {
+      showMsg('Round over — resetting.');
+      resetTable();
+    }, 1000);
+  }
 });
 
-// UI: show balls remaining
-function updateMsg(){
-  const remaining = Composite.allBodies(world).filter(b=>b.label==='ball').length;
-  document.getElementById('msg').innerText = `Balls left: ${remaining} • Current: Player ${currentPlayer}`;
-}
-setInterval(updateMsg
+// init: small nudge to settle
+setTimeout(()=> { Engine.update(engine, 1000/60); }, 500);
+
+// expose reset on double-tap on title (debug)
+document.querySelector('h1').addEventListener('dblclick', resetTable);
+
+// optional: if inside Telegram, set main app etc.
+try{
+  if(window.Telegram.WebApp){
+    Telegram.WebApp.ready();
+  }
+} catch(e){}
+
+// end script
+</script>
+</body>
+</html>
