@@ -2,104 +2,130 @@
 <html>
 <head>
 <meta charset="UTF-8">
-<title>Mini Pool Game</title>
+<title>Mini 8 Ball Pool</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+
+<!-- موتور فیزیک Matter.js -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 
 <style>
     body {
-        background: #1d1d1d;
-        color: white;
+        background: #111;
+        color: #fff;
         font-family: sans-serif;
         text-align: center;
         margin: 0;
         padding: 0;
     }
 
-    h2 {
-        margin-top: 20px;
+    #title {
+        font-size: 24px;
+        margin-top: 15px;
+        font-weight: bold;
     }
 
-    #game {
-        width: 320px;
-        height: 480px;
-        background: #0a5c2c;
+    #table {
+        width: 360px;
+        height: 500px;
+        background: #0b5c1d;
         margin: 20px auto;
-        border-radius: 10px;
+        border-radius: 15px;
+        border: 5px solid #3c3c3c;
         position: relative;
         overflow: hidden;
-        border: 3px solid #0f0;
     }
 
-    .ball {
-        width: 35px;
-        height: 35px;
-        border-radius: 50%;
-        position: absolute;
-        background: yellow;
-        border: 2px solid white;
-    }
-
-    #turn {
-        margin-top: 15px;
-        font-size: 20px;
-    }
-
-    #shootBtn {
-        margin-top: 15px;
+    #hitBtn {
+        background: gold;
         padding: 12px 25px;
-        background: #ffcc00;
+        font-size: 20px;
         border: none;
-        border-radius: 8px;
-        font-size: 18px;
+        border-radius: 10px;
         cursor: pointer;
+        margin-top: 15px;
+    }
+
+    canvas {
+        border-radius: 15px;
     }
 </style>
 </head>
 <body>
 
-<h2>🎱 Mini Pool — 9 Balls</h2>
-<div id="turn">Player 1's Turn</div>
+<h2 id="title">🎱 Mini Pool – Beta</h2>
+<div id="table">
+    <canvas id="world"></canvas>
+</div>
 
-<div id="game"></div>
-
-<button id="shootBtn">Hit Ball</button>
+<button id="hitBtn">Hit Ball</button>
 
 <script>
-    const game = document.getElementById("game");
-    const turnText = document.getElementById("turn");
-    const shootBtn = document.getElementById("shootBtn");
 
-    let currentPlayer = 1;
+// موتور فیزیک
+const { Engine, Render, Runner, Bodies, World, Body, Events } = Matter;
 
-    // ایجاد ۹ توپ
-    let balls = [];
+const engine = Engine.create();
+const world = engine.world;
 
-    function createBalls() {
-        for (let i = 0; i < 9; i++) {
-            let b = document.createElement("div");
-            b.className = "ball";
-            b.style.left = (50 + (i % 3) * 70) + "px";
-            b.style.top = (50 + Math.floor(i / 3) * 70) + "px";
-            game.appendChild(b);
-            balls.push(b);
-        }
+const game = document.getElementById("table");
+const canvas = document.getElementById("world");
+
+canvas.width = 360;
+canvas.height = 500;
+
+// رندر بازی
+const render = Render.create({
+    canvas: canvas,
+    engine: engine,
+    options: {
+        width: 360,
+        height: 500,
+        wireframes: false,
+        background: "#0b5c1d"
     }
+});
 
-    createBalls();
+Render.run(render);
+Runner.run(Runner.create(), engine);
 
-    // شلیک توپ (حرکت ساده)
-    shootBtn.onclick = () => {
-        balls.forEach(ball => {
-            let move = Math.random() * 50 + 20; // مقدار حرکت
-            ball.style.top = (parseInt(ball.style.top) + move) + "px";
-        });
+// دیوارهای میز
+const walls = [
+    Bodies.rectangle(180, 0, 360, 20, { isStatic: true }),
+    Bodies.rectangle(180, 500, 360, 20, { isStatic: true }),
+    Bodies.rectangle(0, 250, 20, 500, { isStatic: true }),
+    Bodies.rectangle(360, 250, 20, 500, { isStatic: true })
+];
+World.add(world, walls);
 
-        Telegram.WebApp.showAlert("Player " + currentPlayer + " played!");
+// توپ سفید
+const whiteBall = Bodies.circle(180, 400, 12, {
+    restitution: 0.9,
+    friction: 0.01,
+    render: { fillStyle: "white" }
+});
+World.add(world, whiteBall);
 
-        // تغییر نوبت
-        currentPlayer = currentPlayer === 1 ? 2 : 1;
-        turnText.textContent = "Player " + currentPlayer + "'s Turn";
-    };
+// 9 توپ رنگی
+const colors = ["yellow", "blue", "red", "purple", "orange", "green", "brown", "black", "pink"];
+for (let i = 0; i < 9; i++) {
+    let ball = Bodies.circle(180 + (i % 3) * 25, 120 + Math.floor(i / 3) * 25, 12, {
+        restitution: 0.9,
+        friction: 0.01,
+        render: { fillStyle: colors[i] }
+    });
+    World.add(world, ball);
+}
+
+// شلیک توپ سفید
+document.getElementById("hitBtn").onclick = () => {
+    Body.applyForce(whiteBall, whiteBall.position, {
+        x: (Math.random() - 0.5) * 0.10,
+        y: -0.12
+    });
+
+    Telegram.WebApp.showAlert("Ball Hit!");
+};
+
 </script>
 
 </body>
